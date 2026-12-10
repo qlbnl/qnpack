@@ -32,8 +32,8 @@ class BSMProtocol(NodeProtocol):
     bsm_id : int
         1-based BSM node index.
     cfg : Munch
-        Simulation configuration (must expose ``cfg.bsm.max_emission_retries``
-        and ``cfg.bsm.detection_window``).
+        Simulation configuration (must expose ``cfg.bsm.max_emission_retries``,
+        ``cfg.bsm.detection_window``, and ``cfg.bsm.retry_duration``).
     channel_length : float
         Length of the quantum channel (km).  Currently informational only.
     name : str or None
@@ -107,9 +107,13 @@ class BSMProtocol(NodeProtocol):
             retries = 0
             success = False
             detection_window = self.cfg.bsm.detection_window
+            retry_duration = self.cfg.bsm.retry_duration
             log.debug(f"[{self.node.name}] detection_window={detection_window} ns")
 
             while retries <= max_retries:
+                if retries != 0 and retry_duration > 0:
+                    yield self.await_timer(duration=retry_duration)
+
                 log.debug(
                     f"[{self.node.name}] Detection attempt "
                     f"{retries}/{max_retries} (time={ns.sim_time()})"

@@ -248,6 +248,14 @@ class EntanglementWorkerProtocol(NodeProtocol):
             drained += 1
         return drained
 
+    def _recv_port(self, port):
+        """Read one message from *port*, awaiting arrival only if empty."""
+        msg = port.rx_input()
+        if msg is None:
+            yield self.await_port_input(port)
+            msg = port.rx_input()
+        return msg
+
     def run(self):
         """Process pre-gen requests sequentially from the work queue."""
         parent = self.qpu_protocol
@@ -294,8 +302,7 @@ class EntanglementWorkerProtocol(NodeProtocol):
             self._drain_stale_bsm_results(bsm_res_port)
             parent._forward_qout_to_bsm(bsm_label, actual_emit)
 
-            yield self.await_port_input(bsm_clk_port)
-            bsm_clk_port.rx_input()
+            yield from self._recv_port(bsm_clk_port)
 
             self._drain_stale_bsm_results(bsm_res_port)
 
@@ -306,9 +313,7 @@ class EntanglementWorkerProtocol(NodeProtocol):
 
             while retries <= max_retries:
                 if retries > 0:
-                    yield self.await_port_input(bsm_clk_port)
-                    bsm_clk_port.rx_input()
-                    self._drain_stale_bsm_results(bsm_res_port)
+                    yield from self._recv_port(bsm_clk_port)
 
                 self._init_qubit(actual_emit)
 
@@ -317,14 +322,10 @@ class EntanglementWorkerProtocol(NodeProtocol):
 
                 parent._forward_qout_to_bsm(bsm_label, actual_emit)
                 emit_ok = self._emit_photon(actual_emit)
-                if not emit_ok:
-                    retries += 1
-                    continue
 
-                yield self.await_port_input(bsm_res_port)
-                res = bsm_res_port.rx_input()
+                res = yield from self._recv_port(bsm_res_port)
 
-                if res is None or not res.items:
+                if not emit_ok or res is None or not res.items:
                     retries += 1
                     continue
 
