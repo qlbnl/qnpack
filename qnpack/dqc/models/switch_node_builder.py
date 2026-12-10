@@ -303,16 +303,21 @@ def build_switch_connections(
     # Get the ClassicalSwitch component from the node
     c_switch = classical_switch_node.subcomponents.get("ClassicalSwitch")
 
-    def _make_qch_models():
+    def _make_qch_models(include_entry_effects: bool = True):
+        # QFC entry loss (init_photon_loss) and time-independent per-photon
+        # fiber depolarization occur once across the QPU->BSM path (applied on
+        # QPU->Switch; Switch insertion loss is modeled on QuantumSwitch itself).
         delay = FibreDelayModel(c=q_lightspeed * 1000)
+        p_init = init_photon_loss if include_entry_effects else 0.0
         loss = (
-            FibreLossModel(p_loss_init=init_photon_loss, p_loss_length=photon_loss)
-            if (photon_loss or init_photon_loss) else None
+            FibreLossModel(p_loss_init=p_init, p_loss_length=photon_loss)
+            if (photon_loss or p_init) else None
         )
         noise = (
             SafeDepolarNoiseModel(depolar_rate=fiber_depolar_rate,
                                   time_independent=time_independent)
-            if fiber_depolar_rate else None
+            if (fiber_depolar_rate and (include_entry_effects or not time_independent))
+            else None
         )
         m = {"delay_model": delay}
         if loss:
@@ -386,7 +391,7 @@ def build_switch_connections(
             channel_to=QuantumChannel(
                 name=f"qch_QuantumSwitchNode_to_{bsm_name}_left",
                 length=0.01,
-                models=_make_qch_models(),
+                models=_make_qch_models(include_entry_effects=False),
             ),
             port_name_node1=node_out_left,
             port_name_node2=bsm_left_port,
@@ -400,7 +405,7 @@ def build_switch_connections(
             channel_to=QuantumChannel(
                 name=f"qch_QuantumSwitchNode_to_{bsm_name}_right",
                 length=0.01,
-                models=_make_qch_models(),
+                models=_make_qch_models(include_entry_effects=False),
             ),
             port_name_node1=node_out_right,
             port_name_node2=bsm_right_port,
