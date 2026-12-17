@@ -1,13 +1,26 @@
 sim:
   debug: false
   iterations: 10
+  max_workers: auto             # Or a positive integer; each run gets a fresh process
   # Quantum state formalism:
   #   "KET"  — full state vector. Supports arbitrary (non-Clifford) gates such as
   #            Rz(theta)/CU1(theta), but state size grows exponentially with qubits.
   #   "STAB" — stabilizer (CHP) representation. Scales polynomially so it handles
   #            much larger circuits, but is restricted to Clifford operations.
   #            Use with Clifford-only circuits (e.g. the GHZ qasm files).
-  formalism: "STAB"
+  formalism: "KET"
+
+topology:
+  file: "topology/topology_v2.json"
+
+results:
+  top_n_bitstrings: 5
+  plot_filename: "dqc_measurements.png"
+
+switch:
+  port_insertion_loss: 0
+  mems_latency_ns: 0.01
+  internal_length_km: 0.01
 
 # Circuit source configuration:
 #   mode: "tket"  — use pytket-dqc dist_commands text file
@@ -20,7 +33,8 @@ circuit:
   #dist_commands_file: "commands/grover_4q_3qpu.txt"
   # "commands/dist_commands_4q.txt"
   # Path to the QASM 3.0 file (used when mode=cisco)
-  qasm_file: "qasm/test_ghz.qasm"
+  qasm_file: "qasm/grover4_2comp_2comm.qasm"
+  # "qasm/test_ghz.qasm"
   # "qasm/grover4_topv1.qasm"
   # "qasm/grover12_3qpu.qasm"
   # measure_qubits: which memory positions to read per QPU after each run.
@@ -47,16 +61,21 @@ circuit:
   #   "{2: [21, 20, 23, 22], 1: [23, 22, 21, 20]}" # grover 8q 2qpu
   measure_qubits: "{1: [21, 20], 2: [20], 3: [20]}"
 
+# Bell-pair generation for remote operations:
+#   magic — deliver a perfect Phi+ pair directly to the chosen QPU comm qubits.
+#   bsm   — use the existing photon emission, detector, retry and pool paths.
+entanglement:
+  method: "bsm"
+  magic_state_delay_ns: 0
+
 qpu:
-  num_qpu_nodes: 2
-  qubits: 6
-  two_q_depolar_prob: 0    # 0.0001  — depolarising probability after every 2-qubit gate (cx, CU1, CNOT)
-  one_q_depolar_prob: 0    # 0.00001 — depolarising probability after every 1-qubit gate (h, x, z, rz, sx, sdg, u1, u2, u3, s)
-  #two_q_depolar_prob: 0.0001
-  #one_q_depolar_prob: 0.00001
-  emission_fidelity: 1         # default single-run value (noiseless, overridden by sweep)
-  emission_duration: 0            # Duration of photon emission (ns)
-  collection_efficiency: 1     # photon collection efficiency (1.0 = no loss)
+  num_qpu_nodes: 3               # Number of QPU nodes (must match topology)
+  qubits: 22                     # Default number of qubits per QPU (overridden by topology)
+  two_q_depolar_prob: 0          # 0.0001  — depolarising probability after every 2-qubit gate (cx, CU1, CNOT)
+  one_q_depolar_prob: 0          # 0.00001 — depolarising probability after every 1-qubit gate (h, x, z, rz, sx, sdg, u1, u2, u3, s)
+  emission_fidelity: 1           # photon emission fidelity (1.0 = perfect)
+  emission_duration: 0           # Duration of photon emission (ns)
+  collection_efficiency: 1       # photon collection efficiency (1.0 = no loss)
 
 memory:
   noise_model: "T1T2NoiseModel"  # T1T2NoiseModel for trapped ions
@@ -69,17 +88,19 @@ gate_durations:
   one_q_gate_duration: 5000       # 0 ns - instantaneous 1-qubit gates (noiseless default)
   two_q_gate_duration: 10700      # 0 ns - instantaneous 2-qubit gates (noiseless default)
   #one_q_gate_duration: 0       # Duration of 1-qubit gates (ns)
-  #two_q_gate_duration: 0      # Duration of 2-qubit gates (
+  #two_q_gate_duration: 0      # Duration of 2-qubit gates (ns)
 
 clock:
   HZ: 1000000  # 1 MHz
   max_ticks: -1
 
 channel:
+  missing_length_km: 0.01         # Used only when a topology channel omits length
+  simulated_length_km: 0.01       # NetSquid channel length; propagation uses delay model
   q_lightspeed: 200000            # Speed of light in fibre (km/s)
   c_lightspeed: 200000            # Classical signal speed through channel (km/s)
-  photon_loss: 0 #0.2                # Photon loss probability in channel (0 = no loss, 0.2 = 0.2 dB/km)
-  init_photon_loss: 0 #0.2           # Initial photon loss due to QFC (0 = no loss, 0.7 = 70% init loss)
+  photon_loss: 0 #0.2             # Photon loss probability in channel (0 = no loss, 0.2 = 0.2 dB/km)
+  init_photon_loss: 0 #0.2        # Initial photon loss due to QFC (0 = no loss, 0.7 = 70% init loss)
   quantum_noise_model: "DepolarNoiseModel"  # Quantum noise model type
   fiber_depolar_rate: 0 #0.2      # Depolarization rate in fiber.
   time_independent: true          # true = rate is direct depol probability per photon (recommended for short channels)
@@ -95,7 +116,30 @@ bsm:
   detection_window: 500           # BSM detector gating window (ns)
   system_delay: 0                 # BSM detector system delay (ns)
   coupling_efficiency: 1          # Photon coupling efficiency (0 to 1)
+  detector_dead_time: 0           # Detector dead time (ns)
+  error_on_fail: false            # Raise on unsuccessful detector outcome
   detector_wait_factor: 1.05       # Multiplier on travel time for detector dead wait
   max_emission_retries: 90        # Maximum retry attempts for photon emission
   retry_duration: 0               # Duration between retries (ns)
 
+epr_factory:
+  enabled: false                   # Set to true to enable EPR pair pre-generation
+  # Pairs to pre-generate per QPU pairing.  Pools are refilled continuously
+  # during execution, so this sets how much demand the pool can absorb
+  # before a QPU has to wait for regeneration — not a cap on total coverage.
+  pool_size_per_pair: 8
+  # Max comm qubits per QPU usable as pool storage, split evenly across that
+  # QPU's peers.  The topology provides 20 comm qubits; leaving headroom
+  # below 20 keeps positions free for the circuit's own entanglement.
+  comm_qubits_reserved: 16
+  min_fidelity: 0.9                # Minimum fidelity threshold for pair usability
+  check_interval_ns: 1000000       # Freshness check interval during MAINTAIN phase (ns)
+  max_maintain_rounds: 100000       # Maximum factory maintenance sweeps per run
+  # Serve *all* entanglement from pools, with no on-demand fallback.  A QPU
+  # whose pool is empty waits for refill instead of starting its own BSM
+  # round.  Set false to keep the on-demand path as a comparison baseline.
+  pool_only: true
+  # Upper bound on that wait.  A refill round takes ~10 us, so this allows
+  # a few hundred attempts before giving up; exceeding it reports starvation
+  # and serves the operation on demand rather than hanging.
+  drain_timeout_ns: 5000000
